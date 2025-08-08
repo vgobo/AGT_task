@@ -1,0 +1,81 @@
+<HTML>
+<HEAD>
+<TITLE>cnpkg</TITLE>
+<SCRIPT TYPE="text/javascript" SRC="cnspathlin.js"></SCRIPT>
+<SCRIPT TYPE="text/javascript" SRC="cnspathwin.js"></SCRIPT>
+<SCRIPT TYPE="text/javascript" SRC="cnspathmac.js"></SCRIPT>
+<SCRIPT TYPE="text/javascript" SRC="cns.js"></SCRIPT>
+</HEAD>
+<BODY>
+
+<BIG><BIG><BIG><B>cnpkg: 3-D Convolutional Network Package for CNS</B></BIG></BIG></BIG><P>
+
+<TABLE>
+<TR><TD><B>Authors:</B></TD><TD>Jim Mutch and Srini Turaga</TD></TR>
+<TR><TD><B>Homepage:</B></TD><TD><A HREF="http://cbcl.mit.edu/jmutch/cns/index.html#cnpkg">http://cbcl.mit.edu/jmutch/cns</A></TD></TR>
+</TABLE>
+
+<HR>
+
+<H2>Description</H2>
+
+A <A HREF="http://cbcl.mit.edu/jmutch/cns">CNS</A> <A HREF="javascript: cns('package.html');">package</A> for creating 3-D convolutional networks and training them via the backpropagation algorithm.<P>
+
+<HR>
+
+<H2><A NAME="install">Installation</A></H2>
+
+See the <A HREF="javascript: cns('install.html#package');">instructions</A> for installing packages in the CNS manual.  (CNS itself must be installed first.)<P>
+
+Once the package has been installed, make sure it's working by running the following demo script:
+
+<BLOCKQUOTE><PRE>
+>> cnpkg_run
+</PRE></BLOCKQUOTE>
+
+The CNS manual contains a <A HREF="javascript: cns('trouble.html');">troubleshooting section</A> if you encounter problems.<P>
+
+<HR>
+
+<H2>Additional Documentation</H2>
+
+Documentation for <CODE>cnpkg</CODE> currently consists of:
+
+<UL>
+<LI>this page
+<LI>the demo script mentioned above
+<LI>comments in source files
+</UL>
+
+<HR>
+
+<H2><A NAME="history">Revision History</A></H2>
+
+<TABLE BORDER=1><TR>
+<TD><B>Rev#</B></TD>
+<TD><B>Date</B></TD>
+<TD><B>Changes</B></TD>
+</TR><TR>
+<TD>r14</TD>
+<TD>2010-11-13</TD>
+<TD>Updated to use <A HREF="javascript: cns('history.html#r386');"><CODE>#BLOCKSIZE</CODE></A>.</TD>
+</TR><TR>
+<TD>r15</TD>
+<TD>2010-11-13</TD>
+<TD>No longer uses <A HREF="javascript: cns('history.html#r387');"><CODE>PHASE_NO</CODE></A> macro.</TD>
+</TR><TR>
+<TD>r17</TD>
+<TD>2011-01-28</TD>
+<TD>Updated to use <A HREF="javascript: cns('history.html#r403');"><CODE>FIND_<I>type</I>_<I>dim</I>_...</CODE></A> macros.</TD>
+</TR><TR>
+<TD>r19</TD>
+<TD>2011-02-17</TD>
+<TD>Cell types are now defined using <A HREF="javascript: cns('history.html#r416');"><CODE>classdef</CODE></A>.</TD>
+</TR><TR>
+<TD>r22</TD>
+<TD>2012-04-10</TD>
+<TD>Tested under CUDA 4.1.</TD>
+</TR></TABLE>
+
+</BODY>
+</HTML>

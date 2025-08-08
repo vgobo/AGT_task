@@ -1,0 +1,235 @@
+<HTML>
+<HEAD>
+<TITLE>Temporal Shifting</TITLE>
+</HEAD>
+<BODY>
+
+<H1>Temporal Shifting</H1>
+
+<UL STYLE="list-style: none;">
+<LI><A HREF="#motive">Motivation</A>
+<LI><A HREF="#overview">Temporal Shifting Overview</A>
+<LI><A HREF="#package">Defining the Temporal Dimension</A>
+<LI><A HREF="#model">Defining Models</A>
+<LI><A HREF="#run">Running Models</A>
+</UL>
+
+<HR>
+
+<H2><A NAME="motive">Motivation</A></H2>
+
+Consider <A HREF="overview.html#ffiter">feedforward</A> models that deal with temporal data, such as video.  There are two cases to consider:
+
+<UL>
+<LI><I>(Simple)</I> All operations occur within a single frame of time.  Implementation of such a model is easy.  All you need is an outer loop in MATLAB that loads the next single frame into the GPU, calls <A HREF="cns.html#run"><CODE>cns('run')</CODE></A> to process it, and then retrieves the result.  The CNS model itself does not need to store multiple frames or even "know" about time.
+<LI><I>(Harder)</I> The model contains at least some layers that combine information from multiple frames.  Example operations could include temporal smoothing or computing responses to spatiotemporal features.  One could loosely label all such operations as performing "convolution over time".
+</UL>
+
+CNS's temporal shifting feature is designed for this latter case.  It is best appreciated by first discussing what we would have to do without it.<P>
+
+In principle, one could treat time just like any other dimension over which convolution is performed.  The problem with this is: <I>the time dimension is often very large</I>.  An entire video may not fit into GPU memory.  Video data typically needs to be handled in a <I>streaming</I> manner.<P>
+
+A seemingly simple way to do streaming would be: define a CNS model that will hold a fixed, manageable number of frames in GPU memory, then write outer-loop MATLAB code to break the video into blocks of frames and push the blocks through CNS one block at a time.  However, this turns out to be nontrivial when you get into the details.
+
+<UL>
+<LI>For every layer, for every frame that is computed, you would have to ensure that all the frames it depends on in "lower" layers were still in GPU memory.
+<LI>Layers don't always have the same temporal resolution.  For example, a model layer might do temporal smoothing and downsampling (from say 30 frames/sec down to 15 frames/sec).
+<LI>Temporal receptive fields are typically overlapping, so your blocks of input frames would also need to overlap.  In other words, at least some input frames would end up being loaded more than once.
+<LI>You will generally want to load as many input frames in one block as your model complexity and GPU memory will allow, as this maximizes the potential for parallel processing to occur.
+</UL>
+
+All this makes the problem of deciding where to "cut" the video into blocks rather tricky, and because you'll probably want to optimize for throughput, you won't want to do the calculations by hand, either.<P>
+
+CNS's temporal shift feature takes care of all these problems for you.<P>
+
+<HR>
+
+<H2><A NAME="overview">Temporal Shifting Overview</A></H2>
+
+The animation below illustrates a CNS model that uses temporal shifting.  There are 10 layers in total, going from bottom to top.  Only the time dimension of each layer is shown.  Each layer's time dimension is <A HREF="package.html#common">mapped to a common coordinate system</A>, shown increasing from left to right.  An "x" or "o" marks the <I>center</I> of each frame's receptive field in time.
+
+<BLOCKQUOTE><TABLE BORDER="1">
+<TR><TD><IMG SRC="figs/temporal.gif"></TD></TR>
+</TABLE></BLOCKQUOTE>
+
+Time is measured in "units": by definition, input frames are one unit apart.  Before processing starts, the current time is zero, and all frames of all layers are marked "invalid" -- no input frames have been loaded, and nothing has been computed yet.<P>
+
+As time advances, the <I>number</I> of frames in each layer remains the same, but frames representing the oldest times are dropped, and new frames are loaded (or computed) for newer times.  Consider layer 6, having eight frames numbered 1-8.  At time now=28, frame index #8 contains a newly-computed frame centered at t=24.
+
+<BLOCKQUOTE><TABLE BORDER="1">
+<TR><TD ROWSPAN="2"><B>Current time:</B></TD><TD COLSPAN="8"><B>Layer 6: temporal center of frame index</B></TD></TR>
+<TR><TD><B>#1:</B></TD><TD><B>#2:</B></TD><TD><B>#3:</B></TD><TD><B>#4:</B></TD><TD><B>#5:</B></TD><TD><B>#6:</B></TD><TD><B>#7:</B></TD><TD><B>#8:</B></TD></TR>
+<TR><TD><CODE>now=28</CODE></TD><TD><CODE>10</CODE></TD><TD><CODE>12</CODE></TD><TD><CODE>14</CODE></TD><TD><CODE>16</CODE></TD><TD><CODE>18</CODE></TD><TD><CODE>20</CODE></TD><TD><CODE>22</CODE></TD><TD><CODE><B><FONT COLOR="red">24</FONT></B></CODE></TD></TR>
+<TR><TD><CODE>now=30</CODE></TD><TD><CODE>12</CODE></TD><TD><CODE>14</CODE></TD><TD><CODE>16</CODE></TD><TD><CODE>18</CODE></TD><TD><CODE>20</CODE></TD><TD><CODE>22</CODE></TD><TD><CODE><B><FONT COLOR="red">24</FONT></B></CODE></TD><TD><CODE>26</CODE></TD></TR>
+<TR><TD><CODE>now=32</CODE></TD><TD><CODE>14</CODE></TD><TD><CODE>16</CODE></TD><TD><CODE>18</CODE></TD><TD><CODE>20</CODE></TD><TD><CODE>22</CODE></TD><TD><CODE><B><FONT COLOR="red">24</FONT></B></CODE></TD><TD><CODE>26</CODE></TD><TD><CODE>28</CODE></TD></TR>
+<TR><TD><CODE>now=34</CODE></TD><TD><CODE>16</CODE></TD><TD><CODE>18</CODE></TD><TD><CODE>20</CODE></TD><TD><CODE>22</CODE></TD><TD><CODE><B><FONT COLOR="red">24</FONT></B></CODE></TD><TD><CODE>26</CODE></TD><TD><CODE>28</CODE></TD><TD><CODE>30</CODE></TD></TR>
+<TR><TD><CODE>now=36</CODE></TD><TD><CODE>18</CODE></TD><TD><CODE>20</CODE></TD><TD><CODE>22</CODE></TD><TD><CODE><B><FONT COLOR="red">24</FONT></B></CODE></TD><TD><CODE>26</CODE></TD><TD><CODE>28</CODE></TD><TD><CODE>30</CODE></TD><TD><CODE>32</CODE></TD></TR>
+<TR><TD><CODE>now=38</CODE></TD><TD><CODE>20</CODE></TD><TD><CODE>22</CODE></TD><TD><CODE><B><FONT COLOR="red">24</FONT></B></CODE></TD><TD><CODE>26</CODE></TD><TD><CODE>28</CODE></TD><TD><CODE>30</CODE></TD><TD><CODE>32</CODE></TD><TD><CODE>34</CODE></TD></TR>
+<TR><TD><CODE>now=40</CODE></TD><TD><CODE>22</CODE></TD><TD><CODE><B><FONT COLOR="red">24</FONT></B></CODE></TD><TD><CODE>26</CODE></TD><TD><CODE>28</CODE></TD><TD><CODE>30</CODE></TD><TD><CODE>32</CODE></TD><TD><CODE>34</CODE></TD><TD><CODE>36</CODE></TD></TR>
+<TR><TD><CODE>now=42</CODE></TD><TD><CODE><B><FONT COLOR="red">24</FONT></B></CODE></TD><TD><CODE>26</CODE></TD><TD><CODE>28</CODE></TD><TD><CODE>30</CODE></TD><TD><CODE>32</CODE></TD><TD><CODE>34</CODE></TD><TD><CODE>36</CODE></TD><TD><CODE>38</CODE></TD></TR>
+<TR><TD><CODE>now=44</CODE></TD><TD><CODE>26</CODE></TD><TD><CODE>28</CODE></TD><TD><CODE>30</CODE></TD><TD><CODE>32</CODE></TD><TD><CODE>34</CODE></TD><TD><CODE>36</CODE></TD><TD><CODE>38</CODE></TD><TD><CODE>40</CODE></TD></TR>
+</TABLE></BLOCKQUOTE>
+
+As time advances further, the frame centered at t=24 gets shifted to the left within the layer, into progressively smaller indices, finally winding up in frame index #1 at time now=42.  Two time steps later, the frame has been dropped entirely.<P>
+
+Now consider the model as a whole.  Note that for different layers, the most recent frame is often centered at a different time.  Higher layers tend to lag behind lower ones.  This occurs for two reasons.
+
+<UL>
+<LI>Higher layers sometimes downsample in time.  In this model, layer 3 computes one frame every two units of time, so all layers from 3 upwards have half the temporal resolution of the input.  Thus, half the time, loading a single input frame doesn't change layers 3 and above at all.
+<LI>CNS's <A HREF="package.html#common">common coordinate system</A> is based on receptive field <I>centers</I>, and the animation shows the <I>center</I> of each frame's temporal receptive field.  Frames in higher layers that perform convolution over time are temporally centered in the <I>middle</I> of the temporal span of their input frames in lower layers.
+</UL>
+
+In the illustrated model, layer 10 is considered the output layer.  Only after 32 frames of input have been processed does the first output frame becomes available.  After that, a new output frame is available every two input frames.<P>
+
+A given input frame never needs to be loaded twice.<P>
+
+<B><I>Loading multiple frames.</I></B> In the above animation, only a single frame is loaded at a time.  In practice, one specifies the <I>maximum</I> number of frames one wishes to load at once, and CNS will automatically determine the required size of every layer such that the <A HREF="#motive">above-mentioned constraints</A> are all satisfied.  Loading many input frames at once can generate many output frames at once.<P>
+
+<HR>
+
+<H2><A NAME="package">Defining the Temporal Dimension</A></H2>
+
+Temporal shifting is activated by first identifying the temporal dimension for your <A HREF="package.html">cell types</A>.  As with other mapped dimensions, this is done via the <A HREF="package.html#common"><CODE>dmap</CODE></A> property.  For the temporal dimension, set <CODE>dmap = 2</CODE>.  For example:
+
+<BLOCKQUOTE><PRE>
+p.dnames = {'f' 't' 'y' 'x'};
+p.dims   = {1 2 1 2};
+p.dparts = {2 2 1 1};
+p.dmap   = [0 <B><FONT COLOR="red">2</FONT></B> 1 1];
+</PRE></BLOCKQUOTE>
+
+Note:
+
+<UL>
+<LI>There can be at most one temporal dimension.
+<LI>If it exists, it must have <CODE>dims = 2</CODE> and have the highest value of <CODE>dparts</CODE> for internal dimension 2.
+<LI>It doesn't have to be named 't', but naming it anything else seems like a bad idea to me.
+</UL>
+
+<HR>
+
+<H2><A NAME="model">Defining Models</A></H2>
+
+For each layer in your model that has a temporal dimension, you need to establish the temporal mapping, i.e., where each frame is initially centered in time (as illustrated <A HREF="#overview">above</A>).  This is done in a manner similar to <A HREF="model.html#common">that for other mapped dimensions</A>, using the <A HREF="cns_mapdim.html"><CODE>cns_mapdim</CODE></A> function.<P>
+
+<A HREF="cns_mapdim.html"><CODE>cns_mapdim</CODE></A> has two modes designed specifically for temporal mapping:<P>
+
+<TABLE BORDER="1">
+<TR><TD><B>Mode</B></TD><TD><B>Usage</B></TD></TR>
+<TR><TD>'temp1'</TD><TD>
+Used for input layers, i.e., layers you are going to load data into, not ones that get computed.<P>
+Syntax:
+<BLOCKQUOTE>
+<CODE>m = cns_mapdim(m, z, 't', <B><FONT COLOR="red">'temp1', maxShift</FONT></B>)</CODE><P>
+</BLOCKQUOTE>
+Additional arguments:
+<BLOCKQUOTE><DL>
+<DT><CODE>maxShift</CODE></DT><DD>
+The maximum number of frames you want to be able to load at once.  A positive integer.  Increasing this number usually makes models run faster, but if you make it too large, your model may not fit into GPU memory.
+</DD>
+</DL></BLOCKQUOTE>
+</TD></TR>
+<TR><TD>'temp2'</TD><TD>
+Used for layers that compute their results from other layers, i.e., probably most of the layers in any model.<P>
+Syntax:
+<BLOCKQUOTE>
+<CODE>m = cns_mapdim(m, z, 't', <B><FONT COLOR="red">'temp2', pzs, rfSizes, rfStep</FONT></B>)</CODE><P>
+</BLOCKQUOTE>
+Additional arguments:
+<BLOCKQUOTE><DL>
+<DT><CODE>pzs</CODE></DT><DD>
+A layer number, or a vector of layer numbers, identifying the input layer(s) to layer <CODE>z</CODE>.
+</DD>
+<DT><CODE>rfSizes</CODE></DT><DD>
+Must contain one number (a positive integer) for each element of <CODE>pzs</CODE>, specifying how many frames of that layer are used to compute one frame of layer <CODE>z</CODE>.
+</DD>
+<DT><CODE>rfStep</CODE></DT><DD>
+The downsampling factor (a positive integer) relative to layer <CODE>pzs(1)</CODE>.  <CODE>1</CODE> means no downsampling.
+</DD>
+</DL></BLOCKQUOTE>
+Together, <CODE>pzs(1)</CODE>, <CODE>rfSizes(1)</CODE>, and <CODE>rfStep</CODE> determine the temporal mapping of layer <CODE>z</CODE>.  <CODE>cns_mapdim</CODE> checks any additional elements <CODE>pzs(2:end)</CODE> and <CODE>rfSizes(2:end)</CODE> to ensure that those layers will always retain enough frames in memory to compute frames in layer <CODE>z</CODE>.
+</TD></TR></TABLE>
+
+<HR>
+
+<H2><A NAME="run">Running Models</A></H2>
+
+The following example script shows how to process frames through a model that employs temporal shifting.  Assume we are dealing with 4-D layers, as <A HREF="#package">above</A>, with time as the second dimension, and assume that every cell type has a <CODE>'val'</CODE> field that is either loaded as input or computed.<P>
+
+New <A HREF="cns.html"><CODE>cns</CODE></A> commands/options, specific to temporal shifting, are shown in <B><FONT COLOR="red">red</FONT></B> and described after the example script.
+
+<BLOCKQUOTE><TABLE BORDER="1"><TR><TD><PRE>
+m     = ...; <FONT COLOR="green">% build model, including <A HREF="#model">mapping the time dimension</A></FONT>
+z_in  = ...; <FONT COLOR="green">% input layer number</FONT>
+z_out = ...; <FONT COLOR="green">% output layer number</FONT>
+
+cns('init', m);
+while true
+
+    frames = ...; <FONT COLOR="green">% Acquire new frame(s).</FONT>
+    if isempty(frames), break; end
+    n = size(frames, 2);
+
+    <FONT COLOR="green">% Shift the temporal dimension forward by n units.  This will drop some
+    % frames and create free space for new frames in some (possibly all) layers.</FONT>
+    cns(<B><FONT COLOR="red">'shift'</FONT></B>, <B><FONT COLOR="red">n</FONT></B>);
+
+    <FONT COLOR="green">% Load the new frames into the free space we just created in the input layer.</FONT>
+    cns(<B><FONT COLOR="red">'set'</FONT></B>, z_in, 'val', [], <B><FONT COLOR="red">0</FONT></B>, [], [], frames);
+
+    <FONT COLOR="green">% Compute new frames for non-input layers.</FONT>
+    cns(<B><FONT COLOR="red">'run'</FONT></B>);
+
+    <FONT COLOR="green">% Retrieve new frame(s) we just computed for the output layer (if any).</FONT>
+    output = cns(<B><FONT COLOR="red">'get'</FONT></B>, z_out, 'val', [], <B><FONT COLOR="red">0</FONT></B>, [], []);
+
+    if ~isempty(output)
+        <FONT COLOR="green">% Do something with the output frame(s).</FONT>
+        ...
+    end
+
+end
+        
+cns('done');
+</PRE></TD></TR></TABLE></BLOCKQUOTE>
+
+The new <A HREF="cns.html"><CODE>cns</CODE></A> commands (or new options for existing commands) used for temporal shifting are as follows.<P>
+
+<TABLE BORDER="1">
+<TR><TD><B>Command</B></TD><TD><B>Description</B></TD></TR>
+<TR><TD>'shift'</TD><TD>
+This is a new command which shifts all layers forward along their time dimension, dropping old frames and freeing space for new ones, as illustrated <A HREF="#overview">above</A>.<P>
+Syntax:
+<BLOCKQUOTE>
+<CODE>    cns('shift', n)</CODE><BR>
+<CODE>m = cns('shift', n, m)</CODE><P>
+</BLOCKQUOTE>
+Arguments:
+<BLOCKQUOTE><DL>
+<DT><CODE>n</CODE></DT><DD>
+The number of time units to shift forward.  A nonnegative integer.<P>
+Note: passing <CODE>n = []</CODE> resets the model back to time zero and invalidates all frames currently in GPU memory.
+</DD>
+<DT><CODE>m</CODE></DT><DD>
+Optional.  If you provide the model structure, it will be returned with the temporal mapping information updated for all layers.  For each layer <CODE>z</CODE>, <CODE>m.layers{z}</CODE> will have the following fields:
+<UL>
+<LI>t_start - temporal receptive field center of the first frame (units).
+<LI>t_space - time between frames (units).
+<LI>t_shift - number of frames of layer <CODE>z</CODE> we just shifted.
+<LI>t_total - total number of frames layer <CODE>z</CODE> has been shifted since time zero.
+</UL>
+In addition, <CODE>m.t_current</CODE> will contain the current time for the model as a whole (in units).
+</DD>
+</DL></BLOCKQUOTE>
+<I>Performance note:</I> the shift command does not actually move the contents of GPU memory.  An efficient <A HREF="http://en.wikipedia.org/wiki/Circular_buffer">circular buffer</A> technique, transparent to the CNS programmer, is employed.
+</TD></TR>
+<TR><TD>'run'<BR>'step'</TD><TD>
+The syntax for the <A HREF="cns.html#run"><CODE>cns('run')</CODE></A> and <A HREF="cns.html#step"><CODE>cns('step')</CODE></A> commands is unchanged, but when there is a temporal dimension, <I>only</I> the new frames for each layer are computed.<P>
+Note that this means if you call <CODE>cns('run')</CODE> or <CODE>cns('step')</CODE> without first calling <CODE>cns('shift')</CODE>, nothing will be done.
+</TD></TR>
+<TR><TD>'get'<BR>'set'</TD><TD>
+The <A HREF="cns.html#get"><CODE>cns('get')</CODE></A> and <A HREF="cns.html#set"><CODE>cns('set')</CODE></A> commands have only one new option relating to temporal shifting: the special index <CODE>0</CODE> for the temporal dimension means "all new frames".  For example, if a layer has 8 frames, and the most recent <CODE>cns('shift')</CODE> caused it to shift by 3 frames, then asking for temporal index <CODE>0</CODE> for this layer is the same as asking for temporal indices <CODE>6:8</CODE>.
+</TD></TR></TABLE>
+
+</BODY>
+</HTML>

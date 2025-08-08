@@ -1,0 +1,16 @@
+function tr=LogEvent(ex, el, tr, event)
+% tr = LogEvent ( ex, el, tr, eventName )
+% sets tr.(eventName) to the current time
+% and sends the message to the eyelink screen and EDF file.
+
+tr.(event)=GetSecs();
+if(ex.useEyelink)
+    eyelink('message', 'B %d T %d : %s', tr.block, tr.trialIndex, event);
+    eyelink('command', ['record_status_message ' event]);
+end
+if SendEvents == 1
+    IOPort('Write', TB, uint8(EventCode.(event)), 0);
+    Screen('DrawDots', scr.w, [dotXpos dotYpos], dotSizePix, dotColorWhite, [], 2);
+    pause(0.04);
+    Screen('DrawDots', scr.w, [dotXpos dotYpos], dotSizePix, dotColorBlack, [], 2);
+end
